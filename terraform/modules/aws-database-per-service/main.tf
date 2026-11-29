@@ -35,7 +35,6 @@ resource "aws_security_group" "rds_core_ledger" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "rds_core_ledger_from_ecs" {
-  count                        = var.ecs_tasks_security_group_id != "" ? 1 : 0
   security_group_id            = aws_security_group.rds_core_ledger.id
   description                  = "PostgreSQL 5432 access exclusively from ECS Fargate Tasks Security Group"
   from_port                    = 5432
@@ -45,7 +44,6 @@ resource "aws_vpc_security_group_ingress_rule" "rds_core_ledger_from_ecs" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "rds_core_ledger_to_ecs" {
-  count                        = var.ecs_tasks_security_group_id != "" ? 1 : 0
   security_group_id            = aws_security_group.rds_core_ledger.id
   description                  = "Allow responses exclusively to ECS Fargate Tasks Security Group"
   ip_protocol                  = "-1"
@@ -112,7 +110,6 @@ resource "aws_security_group" "cache" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "cache_from_ecs" {
-  count                        = var.ecs_tasks_security_group_id != "" ? 1 : 0
   security_group_id            = aws_security_group.cache.id
   description                  = "Valkey/Redis 6379 access exclusively from ECS Fargate Tasks Security Group"
   from_port                    = 6379
@@ -122,7 +119,6 @@ resource "aws_vpc_security_group_ingress_rule" "cache_from_ecs" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "cache_to_ecs" {
-  count                        = var.ecs_tasks_security_group_id != "" ? 1 : 0
   security_group_id            = aws_security_group.cache.id
   description                  = "Allow responses exclusively to ECS Fargate Tasks Security Group"
   ip_protocol                  = "-1"
