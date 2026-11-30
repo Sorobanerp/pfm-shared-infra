@@ -38,9 +38,20 @@ output "rds_resource_id" {
   value       = module.database_per_service.rds_resource_id
 }
 
+output "rds_master_user_secret_arn" {
+  description = "Secrets Manager ARN for RDS master user credentials"
+  sensitive   = true
+  value       = module.database_per_service.rds_master_user_secret_arn
+}
+
 output "redis_endpoint" {
   description = "ElastiCache Valkey primary endpoint"
   value       = module.database_per_service.redis_endpoint
+}
+
+output "redis_addr" {
+  description = "ElastiCache Valkey host:port address"
+  value       = "${module.database_per_service.redis_endpoint}:6379"
 }
 
 output "ecs_cluster_id" {
@@ -64,8 +75,13 @@ output "ecs_tasks_security_group_id" {
 }
 
 output "alb_dns_name" {
-  description = "Public ALB DNS Name (HTTP 80 -> 301 HTTPS 443)"
+  description = "Public ALB DNS Name (HTTP 80 -> BFF in dev / 301 HTTPS 443 in prod)"
   value       = module.ecs_pilot.alb_dns_name
+}
+
+output "bff_target_group_arn" {
+  description = "ALB Target Group ARN for pfm-ingestion-bff-go"
+  value       = module.ecs_pilot.bff_target_group_arn
 }
 
 output "service_discovery_namespace_id" {
@@ -104,24 +120,17 @@ output "s3_statements_bucket_arn" {
 }
 
 output "secrets_arn" {
-  description = "Secrets Manager ARNs for Upstash Kafka and Redis"
+  description = "Secrets Manager ARN for Redpanda Serverless Kafka credentials"
   sensitive   = true
   value = {
-    upstash_kafka = aws_secretsmanager_secret.upstash_kafka.arn
-    upstash_redis = aws_secretsmanager_secret.upstash_redis.arn
+    kafka = aws_secretsmanager_secret.kafka.arn
   }
 }
 
-output "upstash_kafka_secret_arn" {
-  description = "Secrets Manager ARN for Upstash Kafka Serverless"
+output "kafka_secret_arn" {
+  description = "Secrets Manager ARN for Redpanda Serverless Kafka credentials"
   sensitive   = true
-  value       = aws_secretsmanager_secret.upstash_kafka.arn
-}
-
-output "upstash_redis_secret_arn" {
-  description = "Secrets Manager ARN for Upstash Redis Serverless"
-  sensitive   = true
-  value       = aws_secretsmanager_secret.upstash_redis.arn
+  value       = aws_secretsmanager_secret.kafka.arn
 }
 
 output "datadog_api_key_secret_arn" {

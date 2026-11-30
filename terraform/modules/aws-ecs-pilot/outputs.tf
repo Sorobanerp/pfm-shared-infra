@@ -47,3 +47,8 @@ output "alb_dns_name" {
   description = "Public ALB DNS Name"
   value       = try(aws_lb.public[0].dns_name, "")
 }
+
+output "bff_target_group_arn" {
+  description = "ALB Target Group ARN for pfm-ingestion-bff-go"
+  value       = try(aws_lb_target_group.ingestion_bff[0].arn, "")
+}
