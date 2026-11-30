@@ -110,8 +110,9 @@ resource "aws_s3_bucket_policy" "statements_guardrail" {
   policy = data.aws_iam_policy_document.statements_bucket_guardrail.json
 }
 
-resource "aws_secretsmanager_secret" "upstash_kafka" {
-  name_prefix             = "pfm/${var.environment}/upstash/kafka-"
+resource "aws_secretsmanager_secret" "kafka" {
+  name                    = "pfm/${var.environment}/kafka/credentials"
+  description             = "Redpanda Serverless Kafka SASL_SSL SCRAM-SHA-256 credentials (KAFKA_BROKER, KAFKA_USERNAME, KAFKA_PASSWORD, KAFKA_SASL_MECHANISM)"
   kms_key_id              = module.security_kms.kms_master_key_id
   recovery_window_in_days = 0
 
@@ -119,27 +120,6 @@ resource "aws_secretsmanager_secret" "upstash_kafka" {
     Environment = var.environment
     ManagedBy   = "OpenTofu"
   }
-}
-
-resource "aws_secretsmanager_secret_version" "upstash_kafka" {
-  secret_id     = aws_secretsmanager_secret.upstash_kafka.id
-  secret_string = var.upstash_kafka_url != "" ? var.upstash_kafka_url : "https://mock-upstash-kafka.internal"
-}
-
-resource "aws_secretsmanager_secret" "upstash_redis" {
-  name_prefix             = "pfm/${var.environment}/upstash/redis-"
-  kms_key_id              = module.security_kms.kms_master_key_id
-  recovery_window_in_days = 0
-
-  tags = {
-    Environment = var.environment
-    ManagedBy   = "OpenTofu"
-  }
-}
-
-resource "aws_secretsmanager_secret_version" "upstash_redis" {
-  secret_id     = aws_secretsmanager_secret.upstash_redis.id
-  secret_string = var.upstash_redis_url != "" ? var.upstash_redis_url : "rediss://default:mock@mock-upstash-redis.internal:6379"
 }
 
 resource "aws_secretsmanager_secret" "datadog_api_key" {

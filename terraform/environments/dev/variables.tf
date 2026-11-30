@@ -70,17 +70,3 @@ variable "datadog_app_key" {
   default     = ""
   sensitive   = true
 }
-
-variable "upstash_kafka_url" {
-  description = "Upstash Kafka broker REST/Bootstrap URL (Serverless)"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
-variable "upstash_redis_url" {
-  description = "Upstash Redis REST/TCP URL (Serverless)"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
