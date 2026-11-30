@@ -122,6 +122,18 @@ resource "aws_secretsmanager_secret" "kafka" {
   }
 }
 
+resource "aws_secretsmanager_secret" "kafka_lambda_sasl" {
+  name                    = "pfm/${var.environment}/kafka/lambda-sasl"
+  description             = "Lambda Kafka Event Source Mapping SASL/SCRAM secret in exact format {username,password} (hydrated by sync-dev-secrets workflow)"
+  kms_key_id              = module.security_kms.kms_master_key_id
+  recovery_window_in_days = 0
+
+  tags = {
+    Environment = var.environment
+    ManagedBy   = "OpenTofu"
+  }
+}
+
 resource "aws_secretsmanager_secret" "datadog_api_key" {
   name_prefix             = "pfm/${var.environment}/datadog/api-key-"
   description             = "Datadog API Key for Unified Service Tagging & OpenTelemetry OTLP (ADR-010)"
