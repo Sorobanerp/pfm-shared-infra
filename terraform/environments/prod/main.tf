@@ -122,6 +122,18 @@ resource "aws_secretsmanager_secret" "kafka" {
   }
 }
 
+resource "aws_secretsmanager_secret" "kafka_lambda_sasl" {
+  name                    = "pfm/${var.environment}/kafka/lambda-sasl"
+  description             = "Lambda Kafka Event Source Mapping SASL/SCRAM secret in exact format {username,password}"
+  kms_key_id              = module.security_kms.kms_master_key_id
+  recovery_window_in_days = 0
+
+  tags = {
+    Environment = var.environment
+    ManagedBy   = "OpenTofu"
+  }
+}
+
 resource "aws_secretsmanager_secret" "otel_credentials" {
   name                    = "pfm/${var.environment}/otel/credentials"
   description             = "Grafana Cloud Free Forever OTLP credentials (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORTER_OTLP_PROTOCOL)"

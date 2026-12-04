@@ -138,3 +138,8 @@ output "otel_credentials_secret_arn" {
   sensitive   = true
   value       = aws_secretsmanager_secret.otel_credentials.arn
 }
+
+output "kafka_lambda_sasl_secret_arn" {
+  description = "Secrets Manager ARN of the Lambda ESM SASL/SCRAM secret ({username,password})"
+  value       = aws_secretsmanager_secret.kafka_lambda_sasl.arn
+}
