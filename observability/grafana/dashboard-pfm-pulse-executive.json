@@ -1,0 +1,84 @@
+{
+  "title": "PFM Pulse — Saude, SLOs & FinOps (Grafana Cloud OTLP)",
+  "uid": "pfm-pulse-executive-v1",
+  "schemaVersion": 39,
+  "tags": ["pfm", "core-banking", "otel", "finops"],
+  "templating": {
+    "list": [
+      {
+        "name": "env",
+        "type": "custom",
+        "query": "dev,prod",
+        "current": { "text": "dev", "value": "dev" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Taxa de Requisicoes (req/s) por Servico (Tempo / Prometheus)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (service_name) (rate(traces_spanmetrics_calls_total{deployment_environment=\"$env\"}[5m]))",
+          "legendFormat": "{{service_name}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Latencia p50 / p95 / p99 por Servico (ms)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le, service_name) (rate(traces_spanmetrics_latency_bucket{deployment_environment=\"$env\"}[5m])))",
+          "legendFormat": "p50 {{service_name}}"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, service_name) (rate(traces_spanmetrics_latency_bucket{deployment_environment=\"$env\"}[5m])))",
+          "legendFormat": "p95 {{service_name}}"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, service_name) (rate(traces_spanmetrics_latency_bucket{deployment_environment=\"$env\"}[5m])))",
+          "legendFormat": "p99 {{service_name}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Taxa de Erros HTTP 5xx (%)",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(traces_spanmetrics_calls_total{deployment_environment=\"$env\",status_code=\"STATUS_CODE_ERROR\"}[5m])) / clamp_min(sum(rate(traces_spanmetrics_calls_total{deployment_environment=\"$env\"}[5m])), 1)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Service Map & Traces Recentes (Grafana Tempo)",
+      "type": "table",
+      "gridPos": { "h": 6, "w": 16, "x": 8, "y": 8 },
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ resource.deployment.environment = \"$env\" }"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Logs JSON Estruturados Sem PII (Grafana Loki — GET /health filtrado)",
+      "type": "logs",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "expr": "{service_name=~\"pfm-.*\", deployment_environment=\"$env\"} != \"/health\" | json"
+        }
+      ]
+    }
+  ]
+}

@@ -133,10 +133,10 @@ output "kafka_secret_arn" {
   value       = aws_secretsmanager_secret.kafka.arn
 }
 
-output "datadog_api_key_secret_arn" {
-  description = "Secrets Manager ARN for Datadog API Key (Plug-and-Play ADR-010)"
+output "otel_credentials_secret_arn" {
+  description = "Secrets Manager ARN for Grafana Cloud OTLP credentials (ADR-010)"
   sensitive   = true
-  value       = aws_secretsmanager_secret.datadog_api_key.arn
+  value       = aws_secretsmanager_secret.otel_credentials.arn
 }
 
 output "kafka_lambda_sasl_secret_arn" {

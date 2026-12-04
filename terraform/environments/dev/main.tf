@@ -134,9 +134,9 @@ resource "aws_secretsmanager_secret" "kafka_lambda_sasl" {
   }
 }
 
-resource "aws_secretsmanager_secret" "datadog_api_key" {
-  name_prefix             = "pfm/${var.environment}/datadog/api-key-"
-  description             = "Datadog API Key for Unified Service Tagging & OpenTelemetry OTLP (ADR-010)"
+resource "aws_secretsmanager_secret" "otel_credentials" {
+  name                    = "pfm/${var.environment}/otel/credentials"
+  description             = "Grafana Cloud Free Forever OTLP credentials (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS, OTEL_EXPORTER_OTLP_PROTOCOL)"
   kms_key_id              = module.security_kms.kms_master_key_id
   recovery_window_in_days = 0
 
