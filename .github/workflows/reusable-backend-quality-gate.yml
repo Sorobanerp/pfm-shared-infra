@@ -142,7 +142,7 @@ jobs:
           ./gitleaks detect --source . --redact --exit-code 1
 
       - name: Passo 3b — SonarQube Quality Gate
-        if: ${{ secrets.SONAR_TOKEN != '' && hashFiles('sonar-project.properties') != '' }}
+        if: ${{ hashFiles('sonar-project.properties') != '' }}
         uses: SonarSource/sonarqube-scan-action@v5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -151,11 +151,15 @@ jobs:
       # PASSO 4 — Aikido Security Gate (SAST/SCA/Container + DAST em dev)
       # ========================================================================
       - name: Passo 4a — Aikido Security Gate (PR)
-        if: ${{ github.event_name == 'pull_request' && secrets.AIKIDO_TOKEN != '' }}
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           AIKIDO_TOKEN: ${{ secrets.AIKIDO_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "${AIKIDO_TOKEN:-}" ]; then
+            echo "::notice::AIKIDO_TOKEN not set; skipping Aikido PR gate."
+            exit 0
+          fi
           echo "Running Aikido Security CI Gate for ${{ github.repository }}@${{ github.sha }}..."
           if command -v npx >/dev/null 2>&1; then
             npx --yes @aikidosec/ci-api-client scan \
@@ -172,13 +176,17 @@ jobs:
           fi
 
       - name: Passo 4b — Aikido DAST Scan (Push em develop se ALB dev estiver UP)
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && secrets.AIKIDO_TOKEN != '' && secrets.AIKIDO_DAST_TARGET_ID != '' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         env:
           AIKIDO_TOKEN: ${{ secrets.AIKIDO_TOKEN }}
           AIKIDO_DAST_TARGET_ID: ${{ secrets.AIKIDO_DAST_TARGET_ID }}
           DEV_ALB_URL: ${{ inputs.dev_alb_url }}
         run: |
           set -euo pipefail
+          if [ -z "${AIKIDO_TOKEN:-}" ] || [ -z "${AIKIDO_DAST_TARGET_ID:-}" ]; then
+            echo "::notice::AIKIDO_TOKEN or AIKIDO_DAST_TARGET_ID not set; skipping Aikido DAST."
+            exit 0
+          fi
           if curl -sf --max-time 5 "${DEV_ALB_URL}/health" >/dev/null 2>&1; then
             echo "dev ALB is UP — triggering Aikido DAST scan..."
             HTTP_CODE=$(curl -sS -o /tmp/aikido_dast_resp.txt -w "%{http_code}" \
