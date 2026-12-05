@@ -148,57 +148,39 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
       # ========================================================================
-      # PASSO 4 — Aikido Security Gate (SAST/SCA/Container + DAST em dev)
+      # PASSO 4 — Aikido Security (PR Gating via Native GitHub App + DAST OAuth2 em dev)
       # ========================================================================
-      - name: Passo 4a — Aikido Security Gate (PR)
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          AIKIDO_TOKEN: ${{ secrets.AIKIDO_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${AIKIDO_TOKEN:-}" ]; then
-            echo "::error::AIKIDO_TOKEN secret is not configured for Aikido Security Gate."
-            exit 1
-          fi
-          echo "Running Aikido Security CI Gate for ${{ github.repository }} (repo_id=${{ github.repository_id }})..."
-          npx --yes @aikidosec/ci-api-client \
-            --apikey "${AIKIDO_TOKEN}" \
-            --plain-output \
-            scan \
-            "${{ github.repository_id }}" \
-            "${{ github.event.pull_request.base.sha }}" \
-            "${{ github.event.pull_request.head.sha }}" \
-            "${{ github.head_ref }}" \
-            --pull-request-title "${{ github.event.pull_request.title }}" \
-            --pull-request-url "${{ github.event.pull_request.html_url }}" \
-            --minimum-severity-level HIGH \
-            --fail-on-sast-scan \
-            --fail-on-iac-scan \
-            --fail-on-secrets-scan
-
-      - name: Passo 4b — Aikido DAST Scan (Push em develop se ALB dev estiver UP)
+      - name: Passo 4 — Aikido DAST Scan (Push em develop via OAuth2 se ALB dev estiver UP)
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         env:
-          AIKIDO_TOKEN: ${{ secrets.AIKIDO_TOKEN }}
+          AIKIDO_CLIENT_ID: ${{ secrets.AIKIDO_CLIENT_ID }}
+          AIKIDO_CLIENT_SECRET: ${{ secrets.AIKIDO_CLIENT_SECRET }}
           AIKIDO_DAST_TARGET_ID: ${{ secrets.AIKIDO_DAST_TARGET_ID }}
           DEV_ALB_URL: ${{ inputs.dev_alb_url }}
         run: |
           set -euo pipefail
-          if [ -z "${AIKIDO_TOKEN:-}" ] || [ -z "${AIKIDO_DAST_TARGET_ID:-}" ]; then
-            echo "::notice::AIKIDO_TOKEN or AIKIDO_DAST_TARGET_ID not set; skipping Aikido DAST."
+          if [ -z "${AIKIDO_CLIENT_ID:-}" ] || [ -z "${AIKIDO_CLIENT_SECRET:-}" ] || [ -z "${AIKIDO_DAST_TARGET_ID:-}" ]; then
+            echo "::notice::AIKIDO_CLIENT_ID, AIKIDO_CLIENT_SECRET or AIKIDO_DAST_TARGET_ID not configured; skipping Aikido DAST."
             exit 0
           fi
-          if curl -sf --max-time 5 "${DEV_ALB_URL}/health" >/dev/null 2>&1; then
-            echo "dev ALB is UP — triggering Aikido DAST scan..."
-            HTTP_CODE=$(curl -sS -o /tmp/aikido_dast_resp.txt -w "%{http_code}" \
-              -X POST "https://app.aikido.dev/api/integrations/dast/scan/${AIKIDO_DAST_TARGET_ID}" \
-              -H "Authorization: Bearer ${AIKIDO_TOKEN}" \
-              -H "Content-Type: application/json" \
-              -d '{"source":"github-actions-develop"}')
-            echo "Aikido DAST API HTTP status: ${HTTP_CODE}"
-          else
+          if ! curl -sf --max-time 5 "${DEV_ALB_URL}/health" >/dev/null 2>&1; then
             echo "::notice::dev ALB is in FinOps STOP (unreachable); skipping Aikido DAST without failing."
+            exit 0
           fi
+          echo "dev ALB is UP — requesting Aikido OAuth2 token and triggering DAST scan..."
+          ACCESS_TOKEN=$(curl -sSf -X POST "https://app.aikido.dev/api/oauth/token" \
+            -H "Content-Type: application/json" \
+            -d "{\"grant_type\":\"client_credentials\",\"client_id\":\"${AIKIDO_CLIENT_ID}\",\"client_secret\":\"${AIKIDO_CLIENT_SECRET}\"}" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin).get('access_token', ''))")
+          if [ -z "${ACCESS_TOKEN}" ]; then
+            echo "::warning::Failed to obtain Aikido OAuth2 access token; skipping DAST trigger."
+            exit 0
+          fi
+          HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -X POST "https://app.aikido.dev/api/public/v1/domains/${AIKIDO_DAST_TARGET_ID}/scan" \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json")
+          echo "Aikido Public REST API DAST trigger HTTP status: ${HTTP_CODE}"
 
       # ========================================================================
       # PASSO 5 — Build OCI linux/arm64 & Push ECR (Somente Merge em develop)
