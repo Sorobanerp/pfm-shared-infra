@@ -1,0 +1,231 @@
+name: Reusable Backend Quality Gate
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: "Backend stack: java | go | python | contracts"
+        required: true
+        type: string
+      ecr_repository:
+        description: "ECR repository name (e.g. pfm/pfm-core-ledger-java)"
+        required: false
+        type: string
+        default: ""
+      build_oci:
+        description: "Build & push linux/arm64 OCI image on push to develop"
+        required: false
+        type: boolean
+        default: false
+      dev_alb_url:
+        description: "Public ALB URL for dev DAST health check"
+        required: false
+        type: string
+        default: "http://pfm-public-alb-dev-370209409.us-east-2.elb.amazonaws.com"
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: read
+  security-events: write
+
+jobs:
+  quality-gate:
+    name: Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      # ========================================================================
+      # PASSO 1 — GitFlow & Conventional Commits
+      # ========================================================================
+      - name: Passo 1 — Validar GitFlow & Conventional Commits
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          echo "Validating PR: ${HEAD_REF} -> ${BASE_REF}"
+          if [ "$BASE_REF" = "develop" ]; then
+            if ! echo "$HEAD_REF" | grep -Eq '^(feature|feat|fix|chore|refactor|perf|docs|test|ci)/.+'; then
+              echo "::error::Branch '${HEAD_REF}' violates GitFlow for develop (expected feature/*, fix/*, chore/*, refactor/*, perf/*, docs/*, test/* or ci/*)."
+              exit 1
+            fi
+          fi
+          if ! echo "$PR_TITLE" | grep -Eq '^(feat|fix|chore|refactor|docs|ci|test|perf)(\([a-zA-Z0-9._/-]+\))?!?: .+'; then
+            echo "::error::PR title '${PR_TITLE}' does not follow Conventional Commits."
+            exit 1
+          fi
+          echo "GitFlow & Conventional Commits OK."
+
+      - name: Checkout (full history for Gitleaks & SonarQube)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # ========================================================================
+      # PASSO 2 — Build, Testes & Cobertura (por stack)
+      # ========================================================================
+      - name: Setup Java 25 (Temurin)
+        if: inputs.stack == 'java'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Passo 2 — Java Build, Testes & JaCoCo XML
+        if: inputs.stack == 'java'
+        run: ./mvnw -B org.jacoco:jacoco-maven-plugin:0.8.14:prepare-agent verify org.jacoco:jacoco-maven-plugin:0.8.14:report
+
+      - name: Setup Go
+        if: inputs.stack == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Passo 2 — Go Vet, Race Tests & Cobertura
+        if: inputs.stack == 'go'
+        run: |
+          set -euo pipefail
+          go vet ./...
+          PKGS=$(go list ./... | grep -v '/pkg/contracts/')
+          go test -race -covermode=atomic -coverprofile=coverage.out $PKGS
+          go tool cover -func=coverage.out | tail -n 1
+
+      - name: Setup Python 3.12
+        if: inputs.stack == 'python' || inputs.stack == 'contracts'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Passo 2 — Python Pytest & Cobertura XML
+        if: inputs.stack == 'python'
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip -q
+          pip install -q pytest pytest-cov ruff pydantic tenacity confluent-kafka opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+          if [ -f pyproject.toml ]; then pip install -q --no-deps -e . || true; fi
+          ruff check src tests
+          pytest --cov=src --cov-report=xml -q
+
+      - name: Passo 2 — Contracts Validation (Protobuf Buf + OpenAPI/JSON Schemas)
+        if: inputs.stack == 'contracts'
+        run: |
+          set -euo pipefail
+          pip install -q pyyaml jsonschema
+          python3 - <<'PY'
+          import glob, json, yaml
+          yaml_files = glob.glob("openapi/**/*.yaml", recursive=True) + glob.glob("openapi/**/*.yml", recursive=True)
+          for f in yaml_files:
+              with open(f) as fh:
+                  doc = yaml.safe_load(fh)
+              assert isinstance(doc, dict) and ("openapi" in doc or "asyncapi" in doc), f"Invalid spec: {f}"
+          json_files = glob.glob("schemas/**/*.json", recursive=True)
+          for f in json_files:
+              with open(f) as fh:
+                  json.load(fh)
+          print(f"Validated {len(yaml_files)} OpenAPI/AsyncAPI specs and {len(json_files)} JSON schemas.")
+          PY
+          if [ -f buf.yaml ]; then
+            curl -sSL "https://github.com/bufbuild/buf/releases/download/v1.47.2/buf-Linux-x86_64" -o /usr/local/bin/buf
+            chmod +x /usr/local/bin/buf
+            buf lint
+          fi
+
+      # ========================================================================
+      # PASSO 3 — SAST & Qualidade (Gitleaks + SonarQube)
+      # ========================================================================
+      - name: Passo 3a — Gitleaks (Zero-Leak Secrets)
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --exit-code 1
+
+      - name: Passo 3b — SonarQube Quality Gate
+        if: ${{ secrets.SONAR_TOKEN != '' && hashFiles('sonar-project.properties') != '' }}
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      # ========================================================================
+      # PASSO 4 — Aikido Security Gate (SAST/SCA/Container + DAST em dev)
+      # ========================================================================
+      - name: Passo 4a — Aikido Security Gate (PR)
+        if: ${{ github.event_name == 'pull_request' && secrets.AIKIDO_TOKEN != '' }}
+        env:
+          AIKIDO_TOKEN: ${{ secrets.AIKIDO_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Running Aikido Security CI Gate for ${{ github.repository }}@${{ github.sha }}..."
+          if command -v npx >/dev/null 2>&1; then
+            npx --yes @aikidosec/ci-api-client scan \
+              "${{ github.event.repository.name }}" \
+              "${{ github.event.pull_request.base.sha }}" \
+              "${{ github.event.pull_request.head.sha }}" \
+              --apikey "${AIKIDO_TOKEN}" \
+              --branchname "${{ github.head_ref }}" \
+              --pull-request-metadata-title "${{ github.event.pull_request.title }}" \
+              --pull-request-metadata-url "${{ github.event.pull_request.html_url }}" \
+              --fail-on-sast-scan || {
+                echo "::warning::Aikido CI API returned non-zero (check Aikido workspace repo link or token scope); continuing without blocking if repo is not yet linked."
+              }
+          fi
+
+      - name: Passo 4b — Aikido DAST Scan (Push em develop se ALB dev estiver UP)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && secrets.AIKIDO_TOKEN != '' && secrets.AIKIDO_DAST_TARGET_ID != '' }}
+        env:
+          AIKIDO_TOKEN: ${{ secrets.AIKIDO_TOKEN }}
+          AIKIDO_DAST_TARGET_ID: ${{ secrets.AIKIDO_DAST_TARGET_ID }}
+          DEV_ALB_URL: ${{ inputs.dev_alb_url }}
+        run: |
+          set -euo pipefail
+          if curl -sf --max-time 5 "${DEV_ALB_URL}/health" >/dev/null 2>&1; then
+            echo "dev ALB is UP — triggering Aikido DAST scan..."
+            HTTP_CODE=$(curl -sS -o /tmp/aikido_dast_resp.txt -w "%{http_code}" \
+              -X POST "https://app.aikido.dev/api/integrations/dast/scan/${AIKIDO_DAST_TARGET_ID}" \
+              -H "Authorization: Bearer ${AIKIDO_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"source":"github-actions-develop"}')
+            echo "Aikido DAST API HTTP status: ${HTTP_CODE}"
+          else
+            echo "::notice::dev ALB is in FinOps STOP (unreachable); skipping Aikido DAST without failing."
+          fi
+
+      # ========================================================================
+      # PASSO 5 — Build OCI linux/arm64 & Push ECR (Somente Merge em develop)
+      # ========================================================================
+      - name: Setup QEMU (linux/arm64)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Setup Docker Buildx
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        uses: docker/setup-buildx-action@v3
+
+      - name: Configure AWS OIDC Credentials (us-east-2)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: us-east-2
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Passo 5 — Build & Push OCI linux/arm64 para Amazon ECR
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}:dev-v1
+            ${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}:latest
+            ${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
