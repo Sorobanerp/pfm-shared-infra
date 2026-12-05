@@ -104,8 +104,8 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip -q
-          pip install -q pytest pytest-cov ruff pydantic tenacity confluent-kafka opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
-          if [ -f pyproject.toml ]; then pip install -q --no-deps -e . || true; fi
+          if [ -f pyproject.toml ]; then pip install -q -e ".[dev]" || pip install -q -e "."; fi
+          pip install -q pytest pytest-cov ruff google-genai pydantic tenacity confluent-kafka opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
           ruff check src tests
           pytest --cov=src --cov-report=xml -q
 
