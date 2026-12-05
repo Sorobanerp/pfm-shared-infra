@@ -157,23 +157,24 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${AIKIDO_TOKEN:-}" ]; then
-            echo "::notice::AIKIDO_TOKEN not set; skipping Aikido PR gate."
-            exit 0
+            echo "::error::AIKIDO_TOKEN secret is not configured for Aikido Security Gate."
+            exit 1
           fi
-          echo "Running Aikido Security CI Gate for ${{ github.repository }}@${{ github.sha }}..."
-          if command -v npx >/dev/null 2>&1; then
-            npx --yes @aikidosec/ci-api-client scan \
-              "${{ github.event.repository.name }}" \
-              "${{ github.event.pull_request.base.sha }}" \
-              "${{ github.event.pull_request.head.sha }}" \
-              --apikey "${AIKIDO_TOKEN}" \
-              --branchname "${{ github.head_ref }}" \
-              --pull-request-metadata-title "${{ github.event.pull_request.title }}" \
-              --pull-request-metadata-url "${{ github.event.pull_request.html_url }}" \
-              --fail-on-sast-scan || {
-                echo "::warning::Aikido CI API returned non-zero (check Aikido workspace repo link or token scope); continuing without blocking if repo is not yet linked."
-              }
-          fi
+          echo "Running Aikido Security CI Gate for ${{ github.repository }} (repo_id=${{ github.repository_id }})..."
+          npx --yes @aikidosec/ci-api-client \
+            --apikey "${AIKIDO_TOKEN}" \
+            --plain-output \
+            scan \
+            "${{ github.repository_id }}" \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}" \
+            "${{ github.head_ref }}" \
+            --pull-request-title "${{ github.event.pull_request.title }}" \
+            --pull-request-url "${{ github.event.pull_request.html_url }}" \
+            --minimum-severity-level HIGH \
+            --fail-on-sast-scan \
+            --fail-on-iac-scan \
+            --fail-on-secrets-scan
 
       - name: Passo 4b — Aikido DAST Scan (Push em develop se ALB dev estiver UP)
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
