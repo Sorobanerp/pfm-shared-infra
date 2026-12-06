@@ -4,30 +4,32 @@ on:
   workflow_dispatch:
     inputs:
       alb_url:
-        description: "Public ALB base URL to verify before triggering Aikido DAST"
-        required: true
+        description: "Public ALB base URL to verify before triggering Aikido DAST (optional for detailed_audit)"
+        required: false
+        default: ""
         type: string
       mode:
-        description: "Action mode: trigger_dast or fetch_summary"
+        description: "Action mode: trigger_dast, fetch_summary, or detailed_audit"
         required: false
-        default: "trigger_dast"
+        default: "detailed_audit"
         type: choice
         options:
           - trigger_dast
           - fetch_summary
+          - detailed_audit
 
 permissions:
   contents: read
 
 jobs:
   aikido-dast-and-audit:
-    name: Aikido DAST & SonarCloud Audit (${{ inputs.mode || 'trigger_dast' }})
+    name: Aikido DAST & SonarCloud Audit (${{ inputs.mode || 'detailed_audit' }})
     runs-on: ubuntu-latest
     steps:
       - name: Execute Aikido DAST / Fetch Security Summary (Zero-Touch)
         env:
           ALB_URL: ${{ inputs.alb_url }}
-          MODE: ${{ inputs.mode || 'trigger_dast' }}
+          MODE: ${{ inputs.mode || 'detailed_audit' }}
           AIKIDO_CLIENT_ID: ${{ secrets.AIKIDO_CLIENT_ID }}
           AIKIDO_CLIENT_SECRET: ${{ secrets.AIKIDO_CLIENT_SECRET }}
           AIKIDO_DAST_TARGET_ID: ${{ secrets.AIKIDO_DAST_TARGET_ID }}
@@ -36,14 +38,14 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request, urllib.error, base64
 
-          mode = os.environ.get("MODE", "trigger_dast")
+          mode = os.environ.get("MODE", "detailed_audit")
           alb_url = os.environ.get("ALB_URL", "").rstrip("/")
           cid = os.environ.get("AIKIDO_CLIENT_ID", "").strip()
           csec = os.environ.get("AIKIDO_CLIENT_SECRET", "").strip()
           target_id = os.environ.get("AIKIDO_DAST_TARGET_ID", "").strip()
           sonar_token = os.environ.get("SONAR_TOKEN", "").strip()
 
-          def http_json(url, method="GET", headers=None, data=None, timeout=20):
+          def http_json(url, method="GET", headers=None, data=None, timeout=25):
               req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
               try:
                   with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -76,25 +78,71 @@ jobs:
                           method="POST",
                           headers=hdr,
                       )
-                      print(f"AIKIDO_DAST_TRIGGER: status={st_scan} body={str(body_scan)[:200]}")
+                      print(f"AIKIDO_DAST_TRIGGER: status={st_scan}")
                   st_iss, iss = http_json("https://app.aikido.dev/api/public/v1/open-issue-groups?per_page=100", headers=hdr)
                   if st_iss == 200 and isinstance(iss, list):
-                      by_sev = {}
-                      by_type = {}
+                      by_sev, by_type = {}, {}
+                      crit_high = []
                       for g in iss:
                           sev = g.get("severity", "unknown")
                           tp = g.get("type", "unknown")
                           by_sev[sev] = by_sev.get(sev, 0) + 1
                           by_type[tp] = by_type.get(tp, 0) + 1
+                          if sev in ("critical", "high"):
+                              crit_high.append({
+                                  "id": g.get("id"),
+                                  "severity": sev,
+                                  "type": tp,
+                                  "title": g.get("title"),
+                                  "locations": g.get("locations"),
+                                  "rule": g.get("rule"),
+                                  "related_cve_ids": g.get("related_cve_ids"),
+                              })
                       print("AIKIDO_OPEN_ISSUE_GROUPS:", json.dumps({"total": len(iss), "by_severity": by_sev, "by_type": by_type}))
-                  else:
-                      print(f"AIKIDO_OPEN_ISSUE_GROUPS: status={st_iss}")
-          else:
-              print("AIKIDO_OAUTH: skipped (credentials not set)")
+                      if mode == "detailed_audit":
+                          print("AIKIDO_CRIT_HIGH_GROUPS:", json.dumps(crit_high))
+                          st_d, detail = http_json("https://app.aikido.dev/api/public/v1/issues?filter_status=open&per_page=100", headers=hdr)
+                          if st_d == 200 and isinstance(detail, list):
+                              ch_det = []
+                              for d in detail:
+                                  if d.get("severity") in ("critical", "high"):
+                                      ch_det.append({
+                                          "id": d.get("id"),
+                                          "repo_id": d.get("code_repo_id"),
+                                          "repo_name": d.get("code_repo_name"),
+                                          "severity": d.get("severity"),
+                                          "type": d.get("type"),
+                                          "rule": d.get("rule"),
+                                          "affected_package": d.get("affected_package"),
+                                          "affected_file": d.get("affected_file"),
+                                          "start_line": d.get("start_line"),
+                                          "cve_id": d.get("cve_id"),
+                                          "status": d.get("status"),
+                                      })
+                              print("AIKIDO_CRIT_HIGH_ISSUES:", json.dumps(ch_det))
+                          else:
+                              print(f"AIKIDO_ISSUES_STATUS: {st_d}")
 
           if sonar_token:
               auth = base64.b64encode(f"{sonar_token}:".encode()).decode()
               shdr = {"Authorization": f"Basic {auth}"}
+              st_si, si = http_json("https://sonarcloud.io/api/issues/search?organization=sorobanerp&severities=BLOCKER,CRITICAL,MAJOR&statuses=OPEN&ps=100", headers=shdr)
+              if st_si == 200 and isinstance(si, dict):
+                  compact = [
+                      {
+                          "project": i.get("project"),
+                          "severity": i.get("severity"),
+                          "type": i.get("type"),
+                          "rule": i.get("rule"),
+                          "component": i.get("component", "").split(":", 1)[-1],
+                          "line": i.get("line"),
+                          "message": i.get("message"),
+                      }
+                      for i in si.get("issues", [])
+                  ]
+                  print("SONARCLOUD_OPEN_ISSUES:", json.dumps({"total": si.get("total", len(compact)), "issues": compact}))
+              else:
+                  print(f"SONARCLOUD_OPEN_ISSUES_STATUS: {st_si}")
               repos = [
                   "pfm-core-ledger-java",
                   "pfm-forecast-engine-go",
@@ -114,9 +162,6 @@ jobs:
                       if st_m == 200 and isinstance(m, dict):
                           for item in m.get("component", {}).get("measures", []):
                               measures[item["metric"]] = item.get("value")
-                      sonar_summary[r] = {
-                          "quality_gate": q.get("projectStatus", {}).get("status"),
-                          "measures": measures,
-                      }
+                      sonar_summary[r] = {"quality_gate": q.get("projectStatus", {}).get("status"), "measures": measures}
               print("SONARCLOUD_MAIN_SUMMARY:", json.dumps(sonar_summary))
           PY
