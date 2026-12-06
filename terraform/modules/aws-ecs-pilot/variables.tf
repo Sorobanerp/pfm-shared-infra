@@ -61,3 +61,9 @@ variable "max_capacity" {
   type        = number
   default     = 0
 }
+
+variable "acm_certificate_arn" {
+  description = "Optional ACM certificate ARN for HTTPS :443. When empty, HTTP :80 forwards to BFF target group."
+  type        = string
+  default     = ""
+}
