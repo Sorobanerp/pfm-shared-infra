@@ -1,0 +1,65 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: pfm-core-banking-slo-alerts
+    folder: PFM Pulse
+    interval: 1m
+    rules:
+      - uid: pfm-slo-bff-p95-120ms
+        title: "[PFM] SLO Latencia p95 > 120ms — pfm-ingestion-bff-go"
+        condition: C
+        for: 5m
+        annotations:
+          summary: "Latencia p95 do pfm-ingestion-bff-go acima de 120ms nos ultimos 5m."
+        labels:
+          service: pfm-ingestion-bff-go
+          slo: latency
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(traces_spanmetrics_latency_bucket{service_name="pfm-ingestion-bff-go"}[5m]))) > 120'
+
+      - uid: pfm-slo-forecast-p95-40ms
+        title: "[PFM] SLO Latencia p95 > 40ms — pfm-forecast-engine-go"
+        condition: C
+        for: 5m
+        annotations:
+          summary: "Latencia p95 do pfm-forecast-engine-go acima de 40ms (verificar ElastiCache Valkey)."
+        labels:
+          service: pfm-forecast-engine-go
+          slo: latency
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(traces_spanmetrics_latency_bucket{service_name="pfm-forecast-engine-go"}[5m]))) > 40'
+
+      - uid: pfm-slo-http-5xx-1pct
+        title: "[PFM] SLO Taxa de Erros HTTP 5xx > 1% (5m)"
+        condition: C
+        for: 5m
+        annotations:
+          summary: "Taxa de erros HTTP 5xx acima de 1% nos ultimos 5 minutos."
+        labels:
+          slo: availability
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              expr: '100 * sum(rate(traces_spanmetrics_calls_total{status_code="STATUS_CODE_ERROR"}[5m])) / clamp_min(sum(rate(traces_spanmetrics_calls_total[5m])), 1) > 1'
+
+      - uid: pfm-slo-lambda-ai-worker-errors
+        title: "[PFM] Erros na Lambda pfm-ai-worker-python (Errors > 0)"
+        condition: C
+        for: 1m
+        annotations:
+          summary: "Erro detectado na Lambda pfm-ai-worker-python (verificar DLQ SQS e Redpanda ESM)."
+        labels:
+          service: pfm-ai-worker-python
+          slo: errors
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              expr: 'sum(rate(traces_spanmetrics_calls_total{service_name="pfm-ai-worker-python",status_code="STATUS_CODE_ERROR"}[5m])) > 0'

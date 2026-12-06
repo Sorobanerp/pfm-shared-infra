@@ -38,7 +38,7 @@ provider "registry.opentofu.org/datadog/datadog" {
 
 provider "registry.opentofu.org/hashicorp/aws" {
   version     = "5.100.0"
-  constraints = ">= 5.70.0, ~> 5.70"
+  constraints = "~> 5.70"
   hashes = [
     "h1:7/GgVlN+KplSVCuc8qb4ct2R7gotYooPNRd0cnj9GxE=",
     "h1:BrNG7eFOdRrRRbHdvrTjMJ8X8Oh/tiegURiKf7J2db8=",

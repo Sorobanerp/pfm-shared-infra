@@ -1,21 +1,5 @@
-# =============================================================================
-# Amazon ECS Fargate Spot & Cloud Map Service Connect Module (ADR-008 Pilot)
-# Fixed cost: ~US$ 0,00 idle cluster + ~US$ 11,50–24,00/mo Fargate Spot tasks
-# Eliminates US$ 73/mo EKS Control Plane while maintaining Graviton Arm64
-# =============================================================================
-
-terraform {
-  required_version = ">= 1.8.0"
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = ">= 5.70"
-    }
-  }
-}
-
 resource "aws_service_discovery_private_dns_namespace" "pfm_internal" {
-  name        = "pfm.internal"
+  name        = "pfm-${var.environment}.internal"
   description = "Private DNS and Service Connect namespace for microservices gRPC & HTTP discovery"
   vpc         = var.vpc_id
 
@@ -28,7 +12,7 @@ resource "aws_service_discovery_private_dns_namespace" "pfm_internal" {
 }
 
 resource "aws_ecs_cluster" "pfm_pilot" {
-  name = "pfm-ecs-pilot"
+  name = endswith(var.cluster_name, "-${var.environment}") ? var.cluster_name : "${var.cluster_name}-${var.environment}"
 
   service_connect_defaults {
     namespace = aws_service_discovery_private_dns_namespace.pfm_internal.arn
@@ -40,7 +24,7 @@ resource "aws_ecs_cluster" "pfm_pilot" {
   }
 
   tags = {
-    Name         = "pfm-ecs-pilot"
+    Name         = "pfm-ecs-pilot-${var.environment}"
     Environment  = var.environment
     ManagedBy    = "OpenTofu"
     FinOpsTier   = "Pilot-3-Months"
@@ -86,7 +70,7 @@ resource "aws_security_group" "alb" {
   egress {
     description = "Forward North-South traffic to ECS Fargate tasks inside VPC"
     from_port   = 3000
-    to_port     = 18080
+    to_port     = 18210
     protocol    = "tcp"
     cidr_blocks = [var.vpc_cidr]
   }
@@ -109,9 +93,9 @@ resource "aws_security_group" "ecs_tasks" {
 
   # Ingress: North-South traffic exclusively from the Public ALB Security Group (zero 0.0.0.0/0)
   ingress {
-    description     = "Allow North-South HTTP from Public ALB to Web Next.js (3000) and Ingestion BFF (18080)"
+    description     = "Allow North-South HTTP from Public ALB to Web Next.js (3000) and Ingestion BFF (18100)"
     from_port       = 3000
-    to_port         = 18080
+    to_port         = 18100
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
   }
@@ -120,17 +104,27 @@ resource "aws_security_group" "ecs_tasks" {
   ingress {
     description = "Allow East-West HTTP/gRPC traffic exclusively between ECS tasks (Service Connect)"
     from_port   = 18080
-    to_port     = 18200
+    to_port     = 18210
     protocol    = "tcp"
     self        = true
   }
 
-  # Egress: HTTPS for AWS APIs (ECR, S3, KMS, Secrets Manager) and Upstash Serverless
-  # trivy:ignore:AVD-AWS-0104 HTTPS egress to AWS APIs and Upstash Serverless endpoints
+  # Egress: HTTPS for AWS APIs (ECR, S3, KMS, Secrets Manager) and Redpanda Serverless Kafka
+  # trivy:ignore:AVD-AWS-0104 HTTPS egress to AWS APIs and Redpanda Serverless endpoints
   egress {
-    description = "Allow HTTPS to AWS APIs and Upstash Serverless"
+    description = "Allow HTTPS to AWS APIs and Redpanda Serverless"
     from_port   = 443
     to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  # Egress: Redpanda Serverless Kafka SASL_SSL (TCP 9092)
+  # trivy:ignore:AVD-AWS-0104 Redpanda Serverless Kafka SASL_SSL SCRAM-SHA-256 over TLS 1.3 requires outbound TCP 9092
+  egress {
+    description = "Allow SASL_SSL TLS traffic to Redpanda Serverless Kafka brokers"
+    from_port   = 9092
+    to_port     = 9092
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
@@ -157,7 +151,7 @@ resource "aws_security_group" "ecs_tasks" {
   egress {
     description = "Allow east-west traffic between microservices within ECS tasks SG"
     from_port   = 18080
-    to_port     = 18200
+    to_port     = 18210
     protocol    = "tcp"
     self        = true
   }
@@ -297,19 +291,58 @@ resource "aws_lb" "public" {
   depends_on = [aws_s3_bucket_policy.alb_access_logs]
 }
 
+resource "aws_lb_target_group" "ingestion_bff" {
+  count       = length(var.public_subnet_ids) > 0 ? 1 : 0
+  name        = "pfm-bff-tg-${var.environment}"
+  port        = 18100
+  protocol    = "HTTP"
+  vpc_id      = var.vpc_id
+  target_type = "ip"
+
+  health_check {
+    enabled             = true
+    path                = "/health"
+    port                = "traffic-port"
+    protocol            = "HTTP"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    timeout             = 5
+    interval            = 15
+    matcher             = "200"
+  }
+
+  tags = {
+    Name        = "pfm-bff-tg-${var.environment}"
+    Environment = var.environment
+    ManagedBy   = "OpenTofu"
+  }
+}
+
+# trivy:ignore:AVD-AWS-0054 In dev pilot without custom domain/ACM, HTTP :80 forwards directly to BFF Target Group; in prod it enforces 301->443
 resource "aws_lb_listener" "http_80_redirect" {
   count             = length(var.public_subnet_ids) > 0 ? 1 : 0
   load_balancer_arn = aws_lb.public[0].arn
   port              = 80
   protocol          = "HTTP"
 
-  default_action {
-    type = "redirect"
+  dynamic "default_action" {
+    for_each = var.environment == "dev" ? [1] : []
+    content {
+      type             = "forward"
+      target_group_arn = aws_lb_target_group.ingestion_bff[0].arn
+    }
+  }
 
-    redirect {
-      port        = "443"
-      protocol    = "HTTPS"
-      status_code = "HTTP_301"
+  dynamic "default_action" {
+    for_each = var.environment != "dev" ? [1] : []
+    content {
+      type = "redirect"
+
+      redirect {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
     }
   }
 }

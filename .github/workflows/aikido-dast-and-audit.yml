@@ -1,0 +1,122 @@
+name: Aikido DAST & Security Audit (Zero-Touch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      alb_url:
+        description: "Public ALB base URL to verify before triggering Aikido DAST"
+        required: true
+        type: string
+      mode:
+        description: "Action mode: trigger_dast or fetch_summary"
+        required: false
+        default: "trigger_dast"
+        type: choice
+        options:
+          - trigger_dast
+          - fetch_summary
+
+permissions:
+  contents: read
+
+jobs:
+  aikido-dast-and-audit:
+    name: Aikido DAST & SonarCloud Audit (${{ inputs.mode || 'trigger_dast' }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Execute Aikido DAST / Fetch Security Summary (Zero-Touch)
+        env:
+          ALB_URL: ${{ inputs.alb_url }}
+          MODE: ${{ inputs.mode || 'trigger_dast' }}
+          AIKIDO_CLIENT_ID: ${{ secrets.AIKIDO_CLIENT_ID }}
+          AIKIDO_CLIENT_SECRET: ${{ secrets.AIKIDO_CLIENT_SECRET }}
+          AIKIDO_DAST_TARGET_ID: ${{ secrets.AIKIDO_DAST_TARGET_ID }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error, base64
+
+          mode = os.environ.get("MODE", "trigger_dast")
+          alb_url = os.environ.get("ALB_URL", "").rstrip("/")
+          cid = os.environ.get("AIKIDO_CLIENT_ID", "").strip()
+          csec = os.environ.get("AIKIDO_CLIENT_SECRET", "").strip()
+          target_id = os.environ.get("AIKIDO_DAST_TARGET_ID", "").strip()
+          sonar_token = os.environ.get("SONAR_TOKEN", "").strip()
+
+          def http_json(url, method="GET", headers=None, data=None, timeout=20):
+              req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      raw = r.read().decode("utf-8", errors="replace")
+                      return r.status, (json.loads(raw) if raw.strip().startswith(("{", "[")) else raw)
+              except urllib.error.HTTPError as e:
+                  raw = e.read().decode("utf-8", errors="replace")
+                  return e.code, raw[:300]
+              except Exception as e:
+                  return 0, str(e)[:200]
+
+          if alb_url:
+              st, body = http_json(f"{alb_url}/health")
+              print(f"ALB_HEALTH: status={st} body={str(body)[:120]}")
+
+          if cid and csec:
+              st, tok = http_json(
+                  "https://app.aikido.dev/api/oauth/token",
+                  method="POST",
+                  headers={"Content-Type": "application/json"},
+                  data=json.dumps({"grant_type": "client_credentials", "client_id": cid, "client_secret": csec}).encode(),
+              )
+              access_token = tok.get("access_token", "") if isinstance(tok, dict) else ""
+              print(f"AIKIDO_OAUTH: status={st} token_obtained={bool(access_token)}")
+              if access_token:
+                  hdr = {"Authorization": f"Bearer {access_token}", "Accept": "application/json", "Content-Type": "application/json"}
+                  if mode == "trigger_dast" and target_id:
+                      st_scan, body_scan = http_json(
+                          f"https://app.aikido.dev/api/public/v1/domains/{target_id}/scan",
+                          method="POST",
+                          headers=hdr,
+                      )
+                      print(f"AIKIDO_DAST_TRIGGER: status={st_scan} body={str(body_scan)[:200]}")
+                  st_iss, iss = http_json("https://app.aikido.dev/api/public/v1/open-issue-groups?per_page=100", headers=hdr)
+                  if st_iss == 200 and isinstance(iss, list):
+                      by_sev = {}
+                      by_type = {}
+                      for g in iss:
+                          sev = g.get("severity", "unknown")
+                          tp = g.get("type", "unknown")
+                          by_sev[sev] = by_sev.get(sev, 0) + 1
+                          by_type[tp] = by_type.get(tp, 0) + 1
+                      print("AIKIDO_OPEN_ISSUE_GROUPS:", json.dumps({"total": len(iss), "by_severity": by_sev, "by_type": by_type}))
+                  else:
+                      print(f"AIKIDO_OPEN_ISSUE_GROUPS: status={st_iss}")
+          else:
+              print("AIKIDO_OAUTH: skipped (credentials not set)")
+
+          if sonar_token:
+              auth = base64.b64encode(f"{sonar_token}:".encode()).decode()
+              shdr = {"Authorization": f"Basic {auth}"}
+              repos = [
+                  "pfm-core-ledger-java",
+                  "pfm-forecast-engine-go",
+                  "pfm-ingestion-bff-go",
+                  "pfm-ai-worker-python",
+                  "pfm-web-nextjs",
+                  "pfm-shared-infra",
+                  "pfm-contracts",
+              ]
+              sonar_summary = {}
+              for r in repos:
+                  key = f"Sorobanerp_{r}"
+                  st_q, q = http_json(f"https://sonarcloud.io/api/qualitygates/project_status?projectKey={key}&branch=main", headers=shdr)
+                  st_m, m = http_json(f"https://sonarcloud.io/api/measures/component?component={key}&branch=main&metricKeys=bugs,vulnerabilities,code_smells,coverage,security_hotspots", headers=shdr)
+                  if st_q == 200 and isinstance(q, dict):
+                      measures = {}
+                      if st_m == 200 and isinstance(m, dict):
+                          for item in m.get("component", {}).get("measures", []):
+                              measures[item["metric"]] = item.get("value")
+                      sonar_summary[r] = {
+                          "quality_gate": q.get("projectStatus", {}).get("status"),
+                          "measures": measures,
+                      }
+              print("SONARCLOUD_MAIN_SUMMARY:", json.dumps(sonar_summary))
+          PY
