@@ -326,7 +326,7 @@ resource "aws_lb_listener" "http_80_redirect" {
   protocol          = "HTTP"
 
   dynamic "default_action" {
-    for_each = var.environment == "dev" ? [1] : []
+    for_each = var.acm_certificate_arn == "" ? [1] : []
     content {
       type             = "forward"
       target_group_arn = aws_lb_target_group.ingestion_bff[0].arn
@@ -334,7 +334,7 @@ resource "aws_lb_listener" "http_80_redirect" {
   }
 
   dynamic "default_action" {
-    for_each = var.environment != "dev" ? [1] : []
+    for_each = var.acm_certificate_arn != "" ? [1] : []
     content {
       type = "redirect"
 
