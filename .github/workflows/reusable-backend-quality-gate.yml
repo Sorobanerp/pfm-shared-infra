@@ -183,20 +183,20 @@ jobs:
           echo "Aikido Public REST API DAST trigger HTTP status: ${HTTP_CODE}"
 
       # ========================================================================
-      # PASSO 5 — Build OCI linux/arm64 & Push ECR (Somente Merge em develop)
+      # PASSO 5 — Build OCI linux/arm64 & Push ECR (Merge em develop ou main)
       # ========================================================================
       - name: Setup QEMU (linux/arm64)
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.build_oci && inputs.ecr_repository != '' }}
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
 
       - name: Setup Docker Buildx
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.build_oci && inputs.ecr_repository != '' }}
         uses: docker/setup-buildx-action@v3
 
       - name: Configure AWS OIDC Credentials (us-east-2)
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.build_oci && inputs.ecr_repository != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
@@ -204,19 +204,41 @@ jobs:
 
       - name: Login to Amazon ECR
         id: login-ecr
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.build_oci && inputs.ecr_repository != '' }}
         uses: aws-actions/amazon-ecr-login@v2
 
+      - name: Resolve OCI Tags (develop vs main)
+        id: oci-tags
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.build_oci && inputs.ecr_repository != '' }}
+        shell: bash
+        run: |
+          REG="${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}"
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            {
+              echo "tags<<EOF"
+              echo "${REG}:prod-latest"
+              echo "${REG}:v1.0.0"
+              echo "${REG}:latest"
+              echo "${REG}:${GITHUB_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "tags<<EOF"
+              echo "${REG}:dev-v1"
+              echo "${REG}:latest"
+              echo "${REG}:${GITHUB_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Passo 5 — Build & Push OCI linux/arm64 para Amazon ECR
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.build_oci && inputs.ecr_repository != '' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.build_oci && inputs.ecr_repository != '' }}
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/arm64
           push: true
-          tags: |
-            ${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}:dev-v1
-            ${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}:latest
-            ${{ steps.login-ecr.outputs.registry }}/${{ inputs.ecr_repository }}:${{ github.sha }}
+          tags: ${{ steps.oci-tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
