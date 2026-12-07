@@ -74,9 +74,40 @@ jobs:
           java-version: "25"
           cache: maven
 
-      - name: Passo 2 — Java Build, Testes & JaCoCo XML
+      - name: Passo 2 — Java Build, Testes & JaCoCo XML (>= 90% Line Coverage)
         if: inputs.stack == 'java'
-        run: ./mvnw -B org.jacoco:jacoco-maven-plugin:0.8.14:prepare-agent verify org.jacoco:jacoco-maven-plugin:0.8.14:report
+        run: |
+          set -euo pipefail
+          ./mvnw -B org.jacoco:jacoco-maven-plugin:0.8.14:prepare-agent verify org.jacoco:jacoco-maven-plugin:0.8.14:report
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = list(Path(".").rglob("target/site/jacoco/jacoco.xml"))
+          if not reports:
+              print("::error::JaCoCo XML report (target/site/jacoco/jacoco.xml) not found.")
+              sys.exit(1)
+
+          covered = 0
+          missed = 0
+          for report in reports:
+              root = ET.parse(report).getroot()
+              for counter in root.findall("counter"):
+                  if counter.attrib.get("type") == "LINE":
+                      covered += int(counter.attrib["covered"])
+                      missed += int(counter.attrib["missed"])
+
+          total = covered + missed
+          if total == 0:
+              print("::error::JaCoCo XML report has 0 total lines.")
+              sys.exit(1)
+
+          pct = (covered / total) * 100.0
+          print(f"Java JaCoCo LINE coverage: {pct:.2f}% ({covered}/{total})")
+          if pct < 90.0:
+              print(f"::error::Java LINE coverage {pct:.2f}% is below mandatory 90.0% gate.")
+              sys.exit(1)
+          PY
 
       - name: Setup Go
         if: inputs.stack == 'go'
@@ -84,14 +115,17 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Passo 2 — Go Vet, Race Tests & Cobertura
+      - name: Passo 2 — Go Vet, Race Tests & Cobertura (>= 90% Statement Coverage)
         if: inputs.stack == 'go'
         run: |
           set -euo pipefail
           go vet ./...
           PKGS=$(go list ./... | grep -v '/pkg/contracts/')
           go test -race -covermode=atomic -coverprofile=coverage.out $PKGS
-          go tool cover -func=coverage.out | tail -n 1
+          COV_LINE=$(go tool cover -func=coverage.out | tail -n 1)
+          echo "${COV_LINE}"
+          COV_PCT=$(echo "${COV_LINE}" | awk '{gsub("%","",$NF); print $NF}')
+          awk -v cov="${COV_PCT}" 'BEGIN { if (cov + 0 < 90.0) { printf "::error::Go statement coverage %.2f%% is below mandatory 90.0%% gate.\n", cov; exit 1 } }'
 
       - name: Setup Python 3.12
         if: inputs.stack == 'python' || inputs.stack == 'contracts'
@@ -99,7 +133,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Passo 2 — Python Pytest & Cobertura XML
+      - name: Passo 2 — Python Pytest & Cobertura XML (>= 90% Coverage)
         if: inputs.stack == 'python'
         run: |
           set -euo pipefail
@@ -107,7 +141,7 @@ jobs:
           if [ -f pyproject.toml ]; then pip install -q -e ".[dev]" || pip install -q -e "."; fi
           pip install -q pytest pytest-cov ruff google-genai pydantic tenacity confluent-kafka opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
           ruff check src tests
-          pytest --cov=src --cov-report=xml -q
+          pytest --cov=src --cov-report=xml --cov-report=term-missing --cov-fail-under=90 -q
 
       - name: Passo 2 — Contracts Validation (Protobuf Buf + OpenAPI/JSON Schemas)
         if: inputs.stack == 'contracts'
