@@ -162,8 +162,16 @@ jobs:
           print(f"Validated {len(yaml_files)} OpenAPI/AsyncAPI specs and {len(json_files)} JSON schemas.")
           PY
           if [ -f buf.yaml ]; then
-            curl -sSL "https://github.com/bufbuild/buf/releases/download/v1.47.2/buf-Linux-x86_64" -o /usr/local/bin/buf
-            chmod +x /usr/local/bin/buf
+            curl -sSL "https://github.com/bufbuild/buf/releases/download/v1.47.2/buf-Linux-x86_64" -o /tmp/buf
+            curl -sSL "https://github.com/bufbuild/buf/releases/download/v1.47.2/sha256.txt" -o /tmp/buf-sha256.txt
+            EXPECTED_SHA=$(awk '/buf-Linux-x86_64$/ {print $1; exit}' /tmp/buf-sha256.txt)
+            if [ -z "${EXPECTED_SHA}" ]; then
+              echo "::error::Failed to resolve expected SHA-256 digest for buf-Linux-x86_64."
+              exit 1
+            fi
+            echo "${EXPECTED_SHA}  /tmp/buf" | sha256sum -c -
+            install -m 0755 /tmp/buf /usr/local/bin/buf
+            rm -f /tmp/buf /tmp/buf-sha256.txt
             buf lint
           fi
 
