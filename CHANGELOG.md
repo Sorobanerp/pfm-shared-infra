@@ -6,7 +6,17 @@ Todas as alterações notáveis neste repositório são documentadas neste arqui
 
 ## [Unreleased]
 
-### Added
+---
+
+## [2.0.1] - 2026-12-06
+
+### Security & Quality Gate
+- **Cobertura mínima obrigatória >= 90.0% em CI (`.github/workflows/reusable-backend-quality-gate.yml`):** Falha de build automática para Java (JaCoCo XML `LINE` < 90.0%), Go (`go tool cover -func=coverage.out` total statements < 90.0%) e Python (`pytest --cov=src --cov-fail-under=90`).
+- Verificação de pinning completo por SHA-1 (40 caracteres) em todas as GitHub Actions (`uses:`) do workflow reutilizável.
+
+---
+
+### Added (v1.x Archive)
 - Configuração oficial do **OpenTelemetry Collector Gateway** (`observability/otel-collector-config.yaml`) com `tail_sampling` (100% erros/latência > 500ms, 10% OK), `redaction/lgpd` e remoção de `tenant_id` em métricas para Datadog (`us3.datadoghq.com`).
 - Dashboard unificado **PFM Unified Product Health** (`datadog_dashboard`) e monitores críticos (`datadog_monitor` para RLS/429, DLQs `*.dlq` e latência P99) em `terraform/modules/observability-datadog/dashboards.tf`, controlados por `var.enable_datadog_monitors`.
 - Padronização de governança DevEx (`README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`) e workflow de validação de **Conventional Commits** em Pull Requests para `develop` e `main`.
