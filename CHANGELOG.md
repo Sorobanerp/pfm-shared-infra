@@ -6,6 +6,10 @@ Todas as alterações notáveis neste repositório são documentadas neste arqui
 
 ## [Unreleased]
 
+### Security & CI/CD
+- **Integridade de Binários em CI (`.github/workflows/reusable-backend-quality-gate.yml`):** Adicionada verificação obrigatória de digest `sha256sum` no download do binário `buf` v1.47.2.
+- **GitFlow Release Guard Estrito (`.github/workflows/gitflow-branch-guard.yml`):** Validação estrita por regex semver (`release/vX.Y.Z` ou `hotfix/<name>`) para PRs direcionadas à `main`.
+
 ---
 
 ## [2.0.1] - 2026-12-06
